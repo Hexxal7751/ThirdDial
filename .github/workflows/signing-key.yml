@@ -1,0 +1,47 @@
+name: Create signing key
+
+on:
+  workflow_dispatch:
+    inputs:
+      backup:
+        description: 'Download a backup copy (private repos only)'
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check secrets
+        env:
+          EXISTING: ${{ secrets.KEYSTORE_BASE64 }}
+          SETUP_TOKEN: ${{ secrets.SETUP_TOKEN }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ -z "$EXISTING" ] || fail "A key already exists. Not overwriting it."
+          [ -n "$SETUP_TOKEN" ] || fail "Add the SETUP_TOKEN secret first."
+          [ ${#KEYSTORE_PASSWORD} -ge 12 ] || fail "KEYSTORE_PASSWORD needs 12+ characters."
+
+      - name: Generate key and save it to Secrets
+        env:
+          GH_TOKEN: ${{ secrets.SETUP_TOKEN }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          keytool -genkeypair -storetype PKCS12 \
+            -keystore "$RUNNER_TEMP/thirddial.p12" \
+            -storepass:env KEYSTORE_PASSWORD \
+            -alias thirddial -keyalg RSA -keysize 4096 \
+            -validity 10000 -dname "CN=Third Dial"
+          base64 -w0 "$RUNNER_TEMP/thirddial.p12" |
+            gh secret set KEYSTORE_BASE64 --repo "$GITHUB_REPOSITORY"
+
+      - name: Upload backup
+        if: inputs.backup && github.event.repository.private
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/thirddial.p12
+          archive: false
+          retention-days: 1
