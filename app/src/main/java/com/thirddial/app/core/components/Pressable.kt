@@ -13,8 +13,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
+import com.thirddial.app.data.Prefs
 
-/** Shrinks while pressed and gives keyboard-style haptics. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.pressable(
@@ -23,23 +23,22 @@ fun Modifier.pressable(
 ): Modifier {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    val depth = 0.10f * Prefs.int("motion", 100) / 100f
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.90f else 1f,
+        targetValue = if (pressed) 1f - depth else 1f,
         animationSpec = spring(stiffness = 900f),
         label = "press",
     )
     val view = LocalView.current
+    val haptics = Prefs.bool("haptics")
     return this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
+        .graphicsLayer { scaleX = scale; scaleY = scale }
         .combinedClickable(
             interactionSource = source,
             indication = null,
             onLongClick = onLongClick,
             onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (haptics) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onClick()
             },
         )
