@@ -181,7 +181,6 @@ fun SettingsScreen() {
                 Toggle("Ongoing calls", "notifyOngoing")
                 Toggle("Missed calls", "notifyMissed")
                 Toggle("Sicnorp", "notifySicnorp")
-                Toggle("Messages", "notifySms")
                 Chips(listOf("Incoming-call notification settings"), "") {
                     open(
                         Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)

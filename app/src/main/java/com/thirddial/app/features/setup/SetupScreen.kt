@@ -74,8 +74,6 @@ private fun accessList(): List<Access> {
     if (Build.VERSION.SDK_INT >= 31) {
         list.add(permission("Bluetooth (optional)", "Show headset names during calls.", Manifest.permission.BLUETOOTH_CONNECT))
     }
-    list.add(permission("SMS access (optional)", "Read and send ordinary SMS.", Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS))
-    list.add(role("Default SMS app (optional)", "Warning: Third Dial can't receive MMS or RCS chats. Skip this if you use them.", RoleManager.ROLE_SMS))
     list.add(role("Call screening (optional)", "An extra guard that rejects blocked numbers.", RoleManager.ROLE_CALL_SCREENING))
     return list
 }
@@ -124,7 +122,7 @@ private val intro = listOf(
     "Five choices" to "ACCEPT answers.\nDECLINE rejects.\nSICNORP pauses the ringing and decides later.\nAC answers with your mic muted, so you can screen the call.\nCLINE silences it and lets it ring out.",
     "Blocking is separate" to "Blocked numbers are rejected before they ring. Cline is not blocking. Please stop confusing the two.",
     "Contacts" to "Create, edit and delete your phone's real contacts here.",
-    "Messages" to "Ordinary carrier SMS. Being the default SMS app is optional, and it gives up MMS and RCS chats.",
+    "Messages" to "Message buttons open your usual SMS app. Third Dial never reads your texts.",
     "Call screening" to "Android can ask Third Dial to check a caller before ringing. That is how blocking is enforced.",
 )
 
