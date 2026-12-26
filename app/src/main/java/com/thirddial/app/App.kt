@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import com.thirddial.app.data.Prefs
 import com.thirddial.app.telecom.Notes
+import com.thirddial.app.telecom.TimeMachine
 
 class App : Application() {
     override fun onCreate() {
@@ -15,6 +16,7 @@ class App : Application() {
         app = this
         Prefs.init(this)
         Notes.channels(this)
+        TimeMachine.restore(this)
     }
 
     companion object {

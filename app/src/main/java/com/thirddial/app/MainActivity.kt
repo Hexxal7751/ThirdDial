@@ -39,9 +39,12 @@ import com.thirddial.app.features.messages.ChatScreen
 import com.thirddial.app.features.messages.MessagesScreen
 import com.thirddial.app.features.recents.CallDetailScreen
 import com.thirddial.app.features.recents.RecentsScreen
+import com.thirddial.app.features.recordings.RecordingsScreen
 import com.thirddial.app.features.settings.SettingsScreen
+import com.thirddial.app.features.setup.GateScreen
 import com.thirddial.app.features.setup.Onboarding
 import com.thirddial.app.features.setup.SetupScreen
+import com.thirddial.app.features.setup.requirements
 
 sealed interface Route {
     data object Keypad : Route
@@ -51,6 +54,7 @@ sealed interface Route {
     data object Blocked : Route
     data object Messages : Route
     data object Setup : Route
+    data object Recordings : Route
     data class Person(val id: Long) : Route
     data class Edit(val id: Long = 0, val number: String = "") : Route
     data class CallDetail(val number: String) : Route
@@ -133,8 +137,14 @@ private fun depth(route: Route): Int = when (route) {
 
 @Composable
 private fun Root() {
+    // Checked on every start and resume: nothing opens until everything is allowed.
+    val needs = requirements()
     if (!Prefs.bool("onboarded", false)) {
-        Onboarding()
+        Onboarding(needs)
+        return
+    }
+    if (needs.any { !it.granted }) {
+        GateScreen(needs)
         return
     }
     val route = Nav.stack.last()
@@ -161,6 +171,7 @@ private fun Root() {
                 Route.Blocked -> BlockedScreen()
                 Route.Messages -> MessagesScreen()
                 Route.Setup -> SetupScreen()
+                Route.Recordings -> RecordingsScreen()
                 is Route.Person -> PersonScreen(r.id)
                 is Route.Edit -> EditScreen(r.id, r.number)
                 is Route.CallDetail -> CallDetailScreen(r.number)

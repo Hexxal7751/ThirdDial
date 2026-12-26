@@ -1,64 +1,54 @@
 package com.thirddial.app.features.settings
 
-import android.app.role.RoleManager
 import android.content.Intent
 import android.media.RingtoneManager
 import android.net.Uri
 import android.provider.Settings
 import android.telecom.Call
 import android.telecom.TelecomManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.thirddial.app.Nav
 import com.thirddial.app.Route
 import com.thirddial.app.core.components.*
-import com.thirddial.app.core.theme.LocalDialColors
+import com.thirddial.app.core.theme.*
 import com.thirddial.app.data.Choice
 import com.thirddial.app.data.DECLINE_TEXT
 import com.thirddial.app.data.Prefs
 import com.thirddial.app.telecom.CallManager
 import com.thirddial.app.telecom.Ringer
+import com.thirddial.app.telecom.SICNORP_TEXT
+import com.thirddial.app.telecom.TimeMachine
+import com.thirddial.app.telecom.minutesLabel
 import com.thirddial.app.toast
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Text(
-        title, Modifier.padding(start = 10.dp, top = 18.dp, bottom = 6.dp),
-        color = LocalDialColors.current.accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
-    )
-    Glass(content = content)
-}
-
-@Composable
 private fun Note(text: String) {
-    Text(text, color = LocalDialColors.current.textSecondary, fontSize = 12.sp)
-}
-
-@Composable
-private fun Toggle(title: String, key: String, default: Boolean = true) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f))
-        Switch(Prefs.bool(key, default), { Prefs.set(key, it) })
-    }
+    Text(text, Modifier.padding(vertical = 4.dp), color = LocalDialColors.current.textSecondary, fontSize = 12.sp)
 }
 
 @Composable
 private fun Pick(title: String, options: List<String>, selected: String, onPick: (String) -> Unit) {
-    Text(title, Modifier.padding(top = 6.dp))
+    Text(title, Modifier.padding(top = 8.dp))
     Chips(options, selected, onPick)
 }
 
@@ -73,136 +63,188 @@ private fun Level(title: String, key: String, default: Int, min: Int, max: Int) 
 }
 
 @Composable
-fun SettingsScreen() {
-    val context = LocalContext.current
-    var target by rememberSaveable { mutableStateOf("ringtone") }
-    val system = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+private fun tonePicker(key: String): () -> Unit {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         @Suppress("DEPRECATION")
         val uri = result.data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
-        if (uri != null) Prefs.set(target, uri.toString())
+        if (uri != null) Prefs.set(key, uri.toString())
     }
-    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    return {
+        launcher.launch(
+            Intent(RingtoneManager.ACTION_RINGTONE_PICKER).putExtra(
+                RingtoneManager.EXTRA_RINGTONE_TYPE,
+                RingtoneManager.TYPE_RINGTONE or RingtoneManager.TYPE_NOTIFICATION,
+            )
+        )
+    }
+}
+
+@Composable
+fun SettingsScreen() {
+    var section by rememberSaveable { mutableStateOf("") }
+    BackHandler(section.isNotEmpty()) { section = "" }
+    AnimatedContent(
+        section,
+        transitionSpec = {
+            val side = if (targetState.isEmpty()) -1 else 1
+            (slideInHorizontally { side * it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { -side * it / 4 } + fadeOut())
+        },
+        label = "section",
+    ) { current ->
+        if (current.isEmpty()) {
+            Menu { section = it }
+        } else {
+            Page(current, onBack = { section = "" }) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Glass {
+                        when (current) {
+                            "Calling" -> Calling()
+                            "Sicnorp" -> Sicnorp()
+                            "Call buttons" -> Buttons()
+                            "Ringtone" -> Ringtone()
+                            "Appearance" -> Appearance()
+                            "Notifications" -> Alerts()
+                            else -> About()
+                        }
+                    }
+                    Spacer(Modifier.height(32.dp))
+                }
             }
-            Prefs.set(target, uri.toString())
         }
     }
+}
+
+@Composable
+private fun Menu(open: (String) -> Unit) {
+    Page("Settings") {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Glass {
+                SettingRow(Icons.Filled.Call, CallGreen, "Calling", "SIM, speaker, floating card") { open("Calling") }
+                SettingRow(Art.hourglass, SicnorpAmber, "Sicnorp", "Send calls to the future") { open("Sicnorp") }
+                SettingRow(Art.ghost, ClineTeal, "Call buttons", "What Accept, Ac and Cline do") { open("Call buttons") }
+                SettingRow(Icons.Filled.Notifications, AcIndigo, "Ringtone", "Choose how calls sound") { open("Ringtone") }
+            }
+            Glass {
+                SettingRow(Glyphs.voicemail, EndRed, "Recordings", "Listen, share, delete") { Nav.go(Route.Recordings) }
+                SettingRow(Glyphs.block, Color(0xFF6B7079), "Blocked numbers", "Real blocking, unlike Cline") { Nav.go(Route.Blocked) }
+            }
+            Glass {
+                SettingRow(Art.palette, Color(0xFF7B5CFF), "Appearance", "Theme, accent, motion") { open("Appearance") }
+                SettingRow(Icons.Filled.Info, MessageBlue, "Notifications", "Ongoing, missed, Sicnorp") { open("Notifications") }
+                SettingRow(Icons.Filled.Lock, Color(0xFF2E8B57), "Privacy & about", "What stays on your phone") { open("Privacy & about") }
+            }
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+@Composable
+private fun Calling() {
+    val context = LocalContext.current
+    val sim = Prefs.int("sim", -1)
+    Pick("SIM for outgoing calls", listOf("Auto", "SIM 1", "SIM 2"), if (sim < 0) "Auto" else "SIM ${sim + 1}") {
+        Prefs.set("sim", it.removePrefix("SIM ").toIntOrNull()?.minus(1) ?: -1)
+    }
+    SwitchRow("Start calls on speaker", "speakerStart", false)
+    SwitchRow("Show SIM name on calls", "showSim")
+    SwitchRow("Floating call card", "overlay")
+    Chips(listOf("Carrier settings", "Setup & permissions"), "") {
+        if (it == "Setup & permissions") Nav.go(Route.Setup)
+        else runCatching { context.startActivity(Intent(TelecomManager.ACTION_SHOW_CALL_SETTINGS)) }
+            .onFailure { context.toast("Not available on this phone") }
+    }
+}
+
+@Composable
+private fun Sicnorp() {
+    val pickTone = tonePicker("sicnorpTone")
+    SwitchRow("Enable Sicnorp", "sicnorpOn")
+    val minutes = Prefs.int("sicnorpMinutes", 5)
+    val options = listOf(1, 5, 15, 30, 60)
+    Pick("Travel time", options.map { minutesLabel(it) }, minutesLabel(minutes)) { label ->
+        Prefs.set("sicnorpMinutes", options.first { minutesLabel(it) == label })
+    }
+    Input(Prefs.str("sicnorpText", SICNORP_TEXT), "Text to the caller") { Prefs.set("sicnorpText", it) }
+    Note("They receive: ${TimeMachine.message(minutes)}")
+    Note("Sent by your messaging app, at normal SMS rates. {time} becomes the travel time.")
+    Chips(listOf("Future ringtone", "Default tone"), "") {
+        if (it == "Default tone") Prefs.set("sicnorpTone", "") else pickTone()
+    }
+    SwitchRow("Vibrate on arrival", "sicnorpHaptics")
+    SwitchRow("Auto call back", "sicnorpAuto", false, "After 10 s on the full-screen future call")
+}
+
+@Composable
+private fun Buttons() {
+    Note("Cline and Ac never block anyone. Blocking is separate.")
+    Choice.entries.filter { it != Choice.SICNORP }.forEach { choice ->
+        Pick(choice.label, choice.allowed.map { it.label }, Prefs.action(choice).label) { label ->
+            Prefs.set("map_${choice.name}", choice.allowed.first { it.label == label }.name)
+        }
+    }
+    Input(Prefs.str("declineText", DECLINE_TEXT), "Decline message") { Prefs.set("declineText", it) }
+}
+
+@Composable
+private fun Ringtone() {
+    val context = LocalContext.current
+    val pick = tonePicker("ringtone")
     DisposableEffect(Unit) {
         onDispose { if (CallManager.primary()?.state != Call.STATE_RINGING) Ringer.stop(context) }
     }
-    fun tone(key: String, choice: String, fallback: Uri, volume: Float) {
-        target = key
-        when (choice) {
-            "Phone sounds" -> system.launch(
-                Intent(RingtoneManager.ACTION_RINGTONE_PICKER).putExtra(
-                    RingtoneManager.EXTRA_RINGTONE_TYPE,
-                    RingtoneManager.TYPE_RINGTONE or RingtoneManager.TYPE_NOTIFICATION,
-                )
-            )
-            "Audio file" -> file.launch(arrayOf("audio/*"))
-            "Preview" -> Ringer.play(context, Prefs.str(key), fallback, volume, false)
+    PrimaryButton("Choose ringtone", onClick = pick)
+    Chips(listOf("Preview", "Stop", "Use default"), "") {
+        when (it) {
+            "Preview" -> Ringer.play(context, Prefs.str("ringtone"), Settings.System.DEFAULT_RINGTONE_URI, false)
             "Stop" -> Ringer.stop(context)
-            else -> Prefs.set(key, "")
+            else -> Prefs.set("ringtone", "")
         }
     }
-    val tones = listOf("Phone sounds", "Audio file", "Preview", "Stop", "Default")
-    fun open(intent: Intent) {
-        runCatching { context.startActivity(intent) }.onFailure { context.toast("Not available on this phone") }
-    }
+}
 
-    Page("Settings") {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            Section("CALLING") {
-                val held = context.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_DIALER)
-                Text(if (held) "Third Dial is your phone app ✓" else "Third Dial is not your phone app")
-                Chips(listOf("Setup & permissions", "Carrier call settings"), "") {
-                    if (it == "Setup & permissions") Nav.go(Route.Setup)
-                    else open(Intent(TelecomManager.ACTION_SHOW_CALL_SETTINGS))
-                }
-                Note("Call waiting and forwarding live in carrier call settings.")
-                val sim = Prefs.int("sim", -1)
-                Pick("SIM for outgoing calls", listOf("Auto", "SIM 1", "SIM 2"), if (sim < 0) "Auto" else "SIM ${sim + 1}") {
-                    Prefs.set("sim", it.removePrefix("SIM ").toIntOrNull()?.minus(1) ?: -1)
-                }
-                Toggle("Start calls on speaker", "speakerStart", false)
-                Toggle("Show SIM name on call screen", "showSim")
-                Toggle("Floating call card", "overlay")
-            }
-            Section("RINGTONE") {
-                Chips(tones, "") { tone("ringtone", it, Settings.System.DEFAULT_RINGTONE_URI, 1f) }
-            }
-            Section("SICNORP") {
-                Toggle("Enable Sicnorp", "sicnorpOn")
-                Text("Sicnorp ringtone")
-                Chips(tones, "") {
-                    tone("sicnorpTone", it, Settings.System.DEFAULT_NOTIFICATION_URI, Prefs.int("sicnorpVolume", 80) / 100f)
-                }
-                Level("Ringtone volume", "sicnorpVolume", 80, 0, 100)
-                Pick("Delay", listOf("5 s", "10 s", "15 s", "20 s", "30 s"), "${Prefs.int("sicnorpDelay", 10)} s") {
-                    Prefs.set("sicnorpDelay", it.removeSuffix(" s").toInt())
-                }
-                Note("Callers can give up or be cut off by the network, often after 30 to 45 s.")
-                Pick("After the delay", listOf("Ring again", "Answer", "Decline", "Stay quiet"), Prefs.str("sicnorpAfter", "Ring again")) {
-                    Prefs.set("sicnorpAfter", it)
-                }
-                val ring = Prefs.int("sicnorpRing", 0)
-                Pick("Sicnorp ring duration", listOf("Until it ends", "5 s", "10 s", "20 s"), if (ring == 0) "Until it ends" else "$ring s") {
-                    Prefs.set("sicnorpRing", it.removeSuffix(" s").toIntOrNull() ?: 0)
-                }
-                Pick("Countdown style", listOf("Orbit", "Pulse", "Minimal"), Prefs.str("sicnorpVisual", "Orbit")) {
-                    Prefs.set("sicnorpVisual", it)
-                }
-                Toggle("Vibrate on Sicnorp ring", "sicnorpHaptics")
-            }
-            Section("THE OTHER CHOICES") {
-                Note("Decline rejects this call. AC and Cline do what you map below. None of them block; blocking is separate.")
-                Choice.entries.filter { it != Choice.SICNORP }.forEach { choice ->
-                    Pick(choice.label, choice.allowed.map { it.label }, Prefs.action(choice).label) { label ->
-                        Prefs.set("map_${choice.name}", choice.allowed.first { it.label == label }.name)
-                    }
-                }
-                Input(Prefs.str("declineText", DECLINE_TEXT), "Decline message") { Prefs.set("declineText", it) }
-            }
-            Section("APPEARANCE") {
-                Pick("Theme", listOf("System", "Light", "Dark"), Prefs.str("theme", "System")) { Prefs.set("theme", it) }
-                val accentNames = listOf("Green", "Blue", "Violet", "Amber")
-                Pick("Accent", accentNames, accentNames[Prefs.int("accent", 0).coerceIn(0, 3)]) {
-                    Prefs.set("accent", accentNames.indexOf(it))
-                }
-                Level("Gradient", "gradient", 60, 0, 100)
-                Level("Animation", "motion", 100, 0, 100)
-                Level("Text size", "textScale", 100, 85, 130)
-                Toggle("Glass surfaces", "glass")
-                Toggle("Haptic feedback", "haptics")
-            }
-            Section("NOTIFICATIONS") {
-                Toggle("Ongoing calls", "notifyOngoing")
-                Toggle("Missed calls", "notifyMissed")
-                Toggle("Sicnorp", "notifySicnorp")
-                Chips(listOf("Incoming-call notification settings"), "") {
-                    open(
-                        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                            .putExtra(Settings.EXTRA_CHANNEL_ID, "incoming")
-                    )
-                }
-            }
-            Section("PRIVACY & ABOUT") {
-                Note("Third Dial has no internet permission. Contacts, calls and messages stay on your phone and carrier.")
-                Chips(listOf("Blocked numbers", "Messages", "Clear Third Option history"), "") {
-                    when (it) {
-                        "Blocked numbers" -> Nav.go(Route.Blocked)
-                        "Messages" -> Nav.go(Route.Messages)
-                        else -> {
-                            Prefs.set("choices", "[]")
-                            context.toast("History cleared")
-                        }
-                    }
-                }
-                Note("Third Dial: two options simply aren't enough.")
-            }
+@Composable
+private fun Appearance() {
+    Pick("Theme", listOf("System", "Light", "Dark"), Prefs.str("theme", "System")) { Prefs.set("theme", it) }
+    Text("Accent", Modifier.padding(top = 8.dp))
+    Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        listOf(Color(0xFF61DE86), Color(0xFFADC6FF), Color(0xFFB9A6FF), Color(0xFFFFB95F)).forEachIndexed { i, color ->
+            val chosen = Prefs.int("accent", 0) == i
+            Box(
+                Modifier.pressable({ Prefs.set("accent", i) }).size(44.dp)
+                    .border(3.dp, if (chosen) LocalDialColors.current.textPrimary else Color.Transparent, CircleShape)
+                    .padding(6.dp).background(color, CircleShape)
+            )
         }
     }
+    Level("Gradient", "gradient", 60, 0, 100)
+    Level("Animation", "motion", 100, 0, 100)
+    Level("Text size", "textScale", 100, 85, 130)
+    SwitchRow("Glass surfaces", "glass")
+    SwitchRow("Haptic feedback", "haptics")
+}
+
+@Composable
+private fun Alerts() {
+    val context = LocalContext.current
+    SwitchRow("Ongoing calls", "notifyOngoing")
+    SwitchRow("Missed calls", "notifyMissed")
+    Chips(listOf("Incoming-call channel settings"), "") {
+        context.startActivity(
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, "incoming")
+        )
+    }
+}
+
+@Composable
+private fun About() {
+    val context = LocalContext.current
+    Note("Third Dial has no internet permission. Contacts and calls stay on this phone and your carrier.")
+    Note("Recordings are saved in your Recordings/Third Dial folder.")
+    Chips(listOf("Clear Third Option history"), "") {
+        Prefs.set("choices", "[]")
+        context.toast("History cleared")
+    }
+    Note("Third Dial: because two options aren't enough.")
 }

@@ -9,9 +9,6 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
@@ -45,11 +42,12 @@ object Phone {
     fun call(c: Context, number: String) {
         if (number.isBlank()) return
         if (c.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
-            c.toast("Allow phone access in Setup first")
+            c.toast("Allow phone access first")
             return
         }
         val telecom = c.getSystemService(TelecomManager::class.java)
         if (number.endsWith("#") && runCatching { telecom.handleMmi(number) }.getOrDefault(false)) return
+        TimeMachine.cancelFor(c, number)
         val extras = Bundle()
         sims(c).getOrNull(Prefs.int("sim", -1))?.let {
             extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it)
@@ -66,28 +64,20 @@ object Phone {
 object Ringer {
     private var player: MediaPlayer? = null
 
-    fun ring(c: Context, sicnorp: Boolean) {
+    fun ring(c: Context) {
         stop(c)
         val mode = c.getSystemService(AudioManager::class.java).ringerMode
         if (mode == AudioManager.RINGER_MODE_SILENT) return
-        if (!sicnorp || Prefs.bool("sicnorpHaptics")) vibrate(c)
-        if (mode != AudioManager.RINGER_MODE_NORMAL) return
-        if (sicnorp) {
-            play(c, Prefs.str("sicnorpTone"), Settings.System.DEFAULT_NOTIFICATION_URI, Prefs.int("sicnorpVolume", 80) / 100f)
-        } else {
-            play(c, Prefs.str("ringtone"), Settings.System.DEFAULT_RINGTONE_URI, 1f)
-        }
-    }
-
-    private fun vibrate(c: Context) {
-        val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
+        val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
         @Suppress("DEPRECATION")
         c.getSystemService(Vibrator::class.java)
             .vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 800), 0), attributes)
+        if (mode == AudioManager.RINGER_MODE_NORMAL) {
+            play(c, Prefs.str("ringtone"), Settings.System.DEFAULT_RINGTONE_URI)
+        }
     }
 
-    fun play(c: Context, chosen: String, fallback: Uri, volume: Float, loop: Boolean = true) {
+    fun play(c: Context, chosen: String, fallback: Uri, loop: Boolean = true) {
         player?.release()
         fun make(uri: Uri): MediaPlayer? = runCatching {
             MediaPlayer().apply {
@@ -98,7 +88,6 @@ object Ringer {
                 )
                 setDataSource(c, uri)
                 isLooping = loop
-                setVolume(volume, volume)
                 prepare()
                 start()
             }
@@ -119,17 +108,12 @@ object CallManager {
     var rev by mutableIntStateOf(0)
         private set
     var audio by mutableStateOf<CallAudioState?>(null)
-    var sicnorpLeft by mutableIntStateOf(0)
-        private set
     var silenced by mutableStateOf(false)
         private set
     var uiVisible = false
 
-    private var sicnorpCall: Call? = null
     private var muteOnAnswer: Call? = null
     private var speakerOnAnswer: Call? = null
-    private var wake: PowerManager.WakeLock? = null
-    private val handler = Handler(Looper.getMainLooper())
     private val ctx: Context get() = App.app
 
     private val callback = object : Call.Callback() {
@@ -147,7 +131,7 @@ object CallManager {
             silenced = false
             val busy = calls.any { it !== call && it.state != Call.STATE_DISCONNECTED }
             val quiet = call.details.extras?.getBoolean(Call.EXTRA_SILENT_RINGING_REQUESTED) == true
-            if (!busy && !quiet) Ringer.ring(ctx, false)
+            if (!busy && !quiet) Ringer.ring(ctx)
             if (App.visible) openUi()
         } else {
             openUi()
@@ -158,11 +142,8 @@ object CallManager {
     fun remove(call: Call) {
         call.unregisterCallback(callback)
         calls.remove(call)
-        if (call == sicnorpCall) {
-            endSicnorp()
-            if (Prefs.bool("notifySicnorp")) Notes.sicnorp(ctx, "The caller left the state of uncertainty.")
-        }
-        if (calls.none { it.state == Call.STATE_RINGING }) {
+        if (calls.isEmpty()) Recorder.stop(ctx)
+        if (ringing() == null) {
             Ringer.stop(ctx)
             silenced = false
         }
@@ -170,7 +151,7 @@ object CallManager {
     }
 
     fun reset() {
-        endSicnorp()
+        Recorder.stop(ctx)
         Ringer.stop(ctx)
         calls.clear()
         service = null
@@ -179,11 +160,11 @@ object CallManager {
     }
 
     private fun changed(call: Call) {
-        if (call.state != Call.STATE_RINGING) {
-            if (call == sicnorpCall) endSicnorp()
-            if (calls.none { it.state == Call.STATE_RINGING }) Ringer.stop(ctx)
-        }
+        if (call.state != Call.STATE_RINGING && ringing() == null) Ringer.stop(ctx)
         if (call.state == Call.STATE_ACTIVE) {
+            if (call.details.callDirection == Call.Details.DIRECTION_INCOMING) {
+                TimeMachine.cancelFor(ctx, number(call))
+            }
             if (call == muteOnAnswer) {
                 muteOnAnswer = null
                 service?.setMuted(true)
@@ -201,6 +182,8 @@ object CallManager {
         Notes.update(ctx)
         FloatingCall.update(ctx)
     }
+
+    private fun ringing(): Call? = calls.firstOrNull { it.state == Call.STATE_RINGING }
 
     private fun top() = calls.filter { it.parent == null && it.state != Call.STATE_DISCONNECTED }
 
@@ -225,12 +208,17 @@ object CallManager {
     }
 
     fun choose(choice: Choice) {
-        val call = calls.firstOrNull { it.state == Call.STATE_RINGING } ?: return
+        val call = ringing() ?: return
         val action = Prefs.action(choice)
         Prefs.logChoice(number(call), choice)
-        if (choice == Choice.SICNORP) ctx.toast("Congratulations. You chose the third option.")
         if (choice == Choice.CLINE) ctx.toast("Cline: ${action.label}. Not blocked.")
         perform(action, call)
+    }
+
+    fun sendToFuture(minutes: Int) {
+        val call = ringing() ?: return
+        Prefs.logChoice(number(call), Choice.SICNORP)
+        sicnorp(call, minutes)
     }
 
     private fun perform(action: CallAction, call: Call) {
@@ -238,20 +226,31 @@ object CallManager {
             CallAction.ANSWER -> answer(call)
             CallAction.ANSWER_SPEAKER -> { speakerOnAnswer = call; answer(call) }
             CallAction.ANSWER_MUTED -> { muteOnAnswer = call; answer(call) }
-            CallAction.DECLINE -> { stopRinging(); call.reject(false, null) }
-            CallAction.DECLINE_SMS -> { stopRinging(); call.reject(true, Prefs.str("declineText", DECLINE_TEXT)) }
-            CallAction.SILENCE -> { stopRinging(); silenced = true; refresh() }
-            CallAction.SICNORP -> sicnorp(call)
+            CallAction.DECLINE -> { silence(); call.reject(false, null) }
+            CallAction.DECLINE_SMS -> { silence(); call.reject(true, Prefs.str("declineText", DECLINE_TEXT)) }
+            CallAction.SILENCE -> { silence(); silenced = true; refresh() }
+            CallAction.SICNORP -> sicnorp(call, Prefs.int("sicnorpMinutes", 5))
         }
     }
 
-    private fun stopRinging() {
-        endSicnorp()
-        Ringer.stop(ctx)
+    private fun sicnorp(call: Call, minutes: Int) {
+        val number = number(call)
+        if (!Prefs.bool("sicnorpOn")) {
+            ctx.toast("Sicnorp is switched off in Settings")
+            return
+        }
+        if (number.isBlank()) {
+            ctx.toast("Private numbers can't be Sicnorped: there's nobody to call back")
+            return
+        }
+        silence()
+        // Android hands this text to your messaging app.
+        call.reject(true, TimeMachine.message(minutes))
+        TimeMachine.send(ctx, number, minutes)
     }
 
     private fun answer(call: Call) {
-        stopRinging()
+        silence()
         call.answer(VideoProfile.STATE_AUDIO_ONLY)
     }
 
@@ -260,65 +259,9 @@ object CallManager {
     }
 
     fun unsilence() {
-        endSicnorp()
         silenced = false
-        Ringer.ring(ctx, false)
+        Ringer.ring(ctx)
         refresh()
-    }
-
-    private fun sicnorp(call: Call) {
-        if (!Prefs.bool("sicnorpOn")) {
-            ctx.toast("Sicnorp is switched off in Settings")
-            return
-        }
-        stopRinging()
-        silenced = true
-        sicnorpCall = call
-        sicnorpLeft = Prefs.int("sicnorpDelay", 10)
-        wake = ctx.getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "thirddial:sicnorp")
-            .apply { acquire((sicnorpLeft + 2) * 1000L) }
-        handler.postDelayed(tick, 1000)
-        if (Prefs.bool("notifySicnorp")) Notes.sicnorp(ctx, "Deciding not to decide: $sicnorpLeft seconds.")
-        refresh()
-    }
-
-    private val tick = object : Runnable {
-        override fun run() {
-            val call = sicnorpCall ?: return
-            sicnorpLeft -= 1
-            if (sicnorpLeft > 0) {
-                handler.postDelayed(this, 1000)
-                return
-            }
-            sicnorpCall = null
-            when (Prefs.str("sicnorpAfter", "Ring again")) {
-                "Answer" -> answer(call)
-                "Decline" -> call.reject(false, null)
-                "Ring again" -> {
-                    silenced = false
-                    Ringer.ring(ctx, true)
-                    val seconds = Prefs.int("sicnorpRing", 0)
-                    if (seconds > 0) handler.postDelayed(quieten, seconds * 1000L)
-                }
-            }
-            refresh()
-        }
-    }
-
-    private val quieten = Runnable {
-        Ringer.stop(ctx)
-        silenced = true
-        refresh()
-    }
-
-    private fun endSicnorp() {
-        handler.removeCallbacks(tick)
-        handler.removeCallbacks(quieten)
-        sicnorpCall = null
-        sicnorpLeft = 0
-        wake?.takeIf { it.isHeld }?.release()
-        wake = null
     }
 
     fun end(call: Call?) { call?.disconnect() }

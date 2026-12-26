@@ -3,11 +3,12 @@ package com.thirddial.app.features.keypad
 import android.provider.CallLog
 import android.telecom.PhoneAccountHandle
 import android.telephony.PhoneNumberUtils
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -22,7 +23,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +44,9 @@ import com.thirddial.app.data.ContactsRepo
 import com.thirddial.app.data.Prefs
 import com.thirddial.app.telecom.Phone
 import java.util.Locale
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val keys = listOf(
     "1" to "", "2" to "ABC", "3" to "DEF",
@@ -77,14 +83,8 @@ fun KeypadScreen() {
         if (number.length < 2) emptyList() else contacts.filter { matches(it, number) }.take(2)
     }
     val hint = remember { hints.random() }
-    val pop = remember { Animatable(1f) }
-    LaunchedEffect(number) {
-        if (number.isNotEmpty()) {
-            pop.snapTo(1.09f)
-            pop.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 1200f))
-        }
-    }
-    val erase by animateFloatAsState(if (number.isEmpty()) 0f else 1f, spring(dampingRatio = 0.5f), label = "erase")
+    val blink = rememberInfiniteTransition(label = "cursor")
+    val caret by blink.animateFloat(0f, 1f, infiniteRepeatable(tween(520), RepeatMode.Reverse), label = "caret")
     BackHandler(sheet) { sheet = false }
     fun append(value: String) {
         if (Nav.number.length < 40) Nav.number += value
@@ -104,14 +104,15 @@ fun KeypadScreen() {
                     IconBtn(Icons.Filled.MoreVert, "More options") { menu = true }
                     DropdownMenu(menu, { menu = false }) {
                         listOf(
-                            "Settings" to Route.Settings, "Blocked numbers" to Route.Blocked,
-                            "Messages" to Route.Messages, "Setup & permissions" to Route.Setup,
+                            "Settings" to Route.Settings, "Recordings" to Route.Recordings,
+                            "Blocked numbers" to Route.Blocked,
                         ).forEach { (title, route) ->
                             DropdownMenuItem(text = { Text(title) }, onClick = { menu = false; Nav.go(route) })
                         }
                     }
                 }
             }
+            TransitBar()
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(bottom = NavSpace)) {
                 val keyHeight = (maxHeight / 6.6f).coerceIn(40.dp, 84.dp)
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -123,19 +124,22 @@ fun KeypadScreen() {
                         if (number.isEmpty()) {
                             Text(hint, color = colors.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
                         } else {
-                            Text(
-                                PhoneNumberUtils.formatNumber(number, Locale.getDefault().country) ?: number,
-                                Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value },
-                                fontFamily = Headline,
-                                fontSize = if (number.length <= 11) 44.sp else if (number.length <= 15) 36.sp else 28.sp,
-                                lineHeight = 52.sp, maxLines = 1, softWrap = false,
-                                overflow = TextOverflow.StartEllipsis,
-                            )
-                            when {
-                                number == "333" -> Text(
-                                    "Third option detected. Proceed with suspicion.",
-                                    color = SicnorpAmber, fontSize = 13.sp,
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    PhoneNumberUtils.formatNumber(number, Locale.getDefault().country) ?: number,
+                                    Modifier.weight(1f, fill = false),
+                                    fontFamily = Headline,
+                                    fontSize = if (number.length <= 11) 42.sp else if (number.length <= 15) 34.sp else 28.sp,
+                                    lineHeight = 50.sp, maxLines = 1, softWrap = false,
+                                    overflow = TextOverflow.StartEllipsis,
                                 )
+                                Box(
+                                    Modifier.padding(start = 3.dp).size(2.dp, 38.dp)
+                                        .graphicsLayer { alpha = caret }.background(colors.accent)
+                                )
+                            }
+                            when {
+                                number == "333" -> Text("Third option detected. Proceed with suspicion.", color = SicnorpAmber, fontSize = 13.sp)
                                 found.isNotEmpty() -> found.forEach { contact ->
                                     val first = contact.numbers.firstOrNull().orEmpty()
                                     Text(
@@ -145,8 +149,7 @@ fun KeypadScreen() {
                                     )
                                 }
                                 number.length >= 3 -> Text(
-                                    "Add to contacts",
-                                    Modifier.clickable { sheet = true }.padding(8.dp),
+                                    "Add to contacts", Modifier.clickable { sheet = true }.padding(8.dp),
                                     color = colors.accent, fontSize = 13.sp,
                                 )
                             }
@@ -181,24 +184,13 @@ fun KeypadScreen() {
                             if (number.isNotEmpty()) PulseRing(CallGreen, 72.dp)
                             RoundButton("Call", CallGreen, Icons.Filled.Call, 72.dp, caption = false) {
                                 if (number.isEmpty()) {
-                                    Nav.number = runCatching { CallLog.Calls.getLastOutgoingCall(context) }
-                                        .getOrNull().orEmpty()
+                                    Nav.number = runCatching { CallLog.Calls.getLastOutgoingCall(context) }.getOrNull().orEmpty()
                                 } else {
                                     Phone.call(context, number)
                                 }
                             }
                         }
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            Icon(
-                                painterResource(R.drawable.ic_backspace), "Delete",
-                                Modifier.graphicsLayer { scaleX = erase; scaleY = erase; alpha = erase.coerceIn(0f, 1f) }
-                                    .pressable(
-                                        onClick = { Nav.number = Nav.number.dropLast(1) },
-                                        onLongClick = { Nav.number = "" },
-                                    ).padding(12.dp).size(30.dp),
-                                tint = colors.textSecondary,
-                            )
-                        }
+                        EraseKey(Modifier.weight(1f))
                     }
                 }
             }
@@ -211,6 +203,48 @@ fun KeypadScreen() {
                 Nav.pick = number
                 Nav.tab(Route.Contacts)
             }
+        }
+    }
+}
+
+/** Deletes on touch, and keeps deleting while held. */
+@Composable
+private fun EraseKey(modifier: Modifier) {
+    val view = LocalView.current
+    val colors = LocalDialColors.current
+    var down by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (down) 0.8f else 1f, spring(dampingRatio = 0.4f), label = "erase")
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(72.dp).pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    down = true
+                    coroutineScope {
+                        fun erase() {
+                            Nav.number = Nav.number.dropLast(1)
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        }
+                        erase()
+                        val repeating = launch {
+                            delay(400)
+                            while (Nav.number.isNotEmpty()) {
+                                erase()
+                                delay(75)
+                            }
+                        }
+                        tryAwaitRelease()
+                        repeating.cancel()
+                    }
+                    down = false
+                })
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_backspace), "Delete",
+                Modifier.size(30.dp).graphicsLayer { scaleX = scale; scaleY = scale },
+                tint = colors.textSecondary.copy(alpha = if (Nav.number.isEmpty()) 0.3f else 1f),
+            )
         }
     }
 }

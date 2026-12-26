@@ -93,6 +93,7 @@ fun RecentsScreen() {
         Box(Modifier.fillMaxSize()) {
             LazyColumn(state = state, contentPadding = PaddingValues(bottom = NavSpace + 16.dp)) {
                 item { BigTitle("Third Dial", state) }
+                item { TransitBar() }
                 stickyHeader {
                     Column(
                         Modifier.fillMaxWidth().background(colors.backgroundBottom)

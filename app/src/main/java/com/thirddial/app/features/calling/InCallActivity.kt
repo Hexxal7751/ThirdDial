@@ -16,7 +16,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -40,13 +39,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.thirddial.app.MainActivity
@@ -58,10 +56,14 @@ import com.thirddial.app.data.*
 import com.thirddial.app.features.keypad.DialKey
 import com.thirddial.app.telecom.CallManager
 import com.thirddial.app.telecom.Phone
+import com.thirddial.app.telecom.Recorder
+import com.thirddial.app.telecom.TimeMachine
+import com.thirddial.app.telecom.minutesLabel
 import com.thirddial.app.toast
 import kotlinx.coroutines.delay
 
 private val soft = Color(0xFFBDB9BE)
+private val shade = Color(0x40000000)
 
 class InCallActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -136,7 +138,7 @@ private fun CallScreen(onDone: () -> Unit) {
                     Call.STATE_SELECT_PHONE_ACCOUNT -> {
                         Text("Choose a SIM", fontSize = 24.sp)
                         Phone.sims(context).forEachIndexed { i, handle ->
-                            Chips(listOf(Phone.simLabel(context, handle).ifEmpty { "SIM ${i + 1}" }), "") {
+                            PrimaryButton(Phone.simLabel(context, handle).ifEmpty { "SIM ${i + 1}" }) {
                                 call.phoneAccountSelected(handle, false)
                             }
                         }
@@ -172,108 +174,102 @@ private fun Aurora(content: @Composable () -> Unit) {
 
 @Composable
 private fun Pill(text: String) {
-    Text(text, Modifier.background(Color(0x40000000), CircleShape).padding(horizontal = 12.dp, vertical = 6.dp), color = soft, fontSize = 12.sp)
+    Text(text, Modifier.background(shade, CircleShape).padding(horizontal = 14.dp, vertical = 7.dp), color = soft, fontSize = 12.sp)
 }
 
 @Composable
-private fun TextPill(label: String, onClick: () -> Unit) {
+private fun TextPill(label: String, icon: ImageVector, fill: Color = shade, onClick: () -> Unit) {
     Row(
-        Modifier.pressable(onClick).background(Color(0x40000000), CircleShape).padding(horizontal = 30.dp, vertical = 14.dp),
+        Modifier.pressable(onClick).background(fill, CircleShape).padding(horizontal = 22.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Glyphs.chat, null, Modifier.size(20.dp))
-        Text(label, Modifier.padding(start = 14.dp), fontWeight = FontWeight.SemiBold)
+        Icon(icon, null, Modifier.size(20.dp))
+        Text(label, Modifier.padding(start = 10.dp), fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun Orb(
+    label: String,
+    icon: ImageVector,
+    color: Color,
+    size: Dp,
+    tint: Color = Color.White,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.pressable(onClick, onLongClick).size(size).background(color, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, label, Modifier.size(size * 0.44f), tint = tint) }
+        Text(label, Modifier.padding(top = 8.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
 private fun Incoming(call: Call, name: String, number: String, photo: String?, sim: String) {
-    var picked by remember { mutableStateOf<String?>(null) }
     var replies by remember { mutableStateOf(false) }
-    val left = CallManager.sicnorpLeft
+    var durations by remember { mutableStateOf(false) }
     val silenced = CallManager.silenced
+    val trip = TimeMachine.pendingFor(number)
     val loop = rememberInfiniteTransition(label = "wiggle")
     val wiggle by loop.animateFloat(
         0f, 0f,
-        infiniteRepeatable(
-            keyframes {
-                durationMillis = 2800
-                0f at 2200
-                -14f at 2320
-                12f at 2440
-                -8f at 2560
-                5f at 2680
-            }
-        ),
+        infiniteRepeatable(keyframes { durationMillis = 2800; 0f at 2200; -14f at 2320; 12f at 2440; -8f at 2560; 5f at 2680 }),
         label = "angle",
     )
-    fun pick(choice: Choice, label: String) {
-        picked = label
-        CallManager.choose(choice)
-    }
 
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Pill(sim)
-            AnimatedContent(picked?.let { "$it selected" } ?: "Incoming call", label = "status") { Text(it, fontSize = 14.sp) }
-            Pill("Third Dial")
+        Pill("Incoming · $sim")
+        Box(Modifier.padding(top = 20.dp).size(160.dp), contentAlignment = Alignment.Center) {
+            PulseRing(Color(0x66FFFFFF), 108.dp)
+            PulseRing(Color(0x66FFFFFF), 108.dp, 850)
+            Drop(0) { Avatar(name, photo, 108.dp) }
         }
-        Box(Modifier.padding(top = 24.dp).size(140.dp), contentAlignment = Alignment.Center) {
-            if (left > 0) {
-                SicnorpRing(left)
-            } else {
-                PulseRing(Color(0x66FFFFFF), 92.dp)
-                PulseRing(Color(0x66FFFFFF), 92.dp, 850)
-            }
-            Avatar(name, photo, 92.dp)
-            if (left > 0) {
-                Text(
-                    "$left s",
-                    Modifier.align(Alignment.BottomCenter).background(SicnorpAmber, CircleShape).padding(horizontal = 10.dp, vertical = 2.dp),
-                    color = OnSicnorp, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                )
-            }
-        }
-        Text(name, fontFamily = Headline, fontWeight = FontWeight.SemiBold, fontSize = 32.sp, lineHeight = 40.sp, textAlign = TextAlign.Center)
-        if (name != number) Text(number, color = soft, fontSize = 18.sp)
+        Text(name, fontFamily = Headline, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 42.sp, textAlign = TextAlign.Center)
+        if (name != number) Text(number, color = soft, fontSize = 17.sp)
+        Text(
+            when {
+                trip != null -> "They already have a call in transit to the future."
+                silenced -> "This call is experiencing a third state."
+                else -> "Accept? Decline? Or something else entirely?"
+            },
+            Modifier.padding(top = 10.dp), color = soft, fontSize = 13.sp, textAlign = TextAlign.Center,
+        )
     }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        TextPill("Decline with text") { replies = true }
-        AnimatedContent(
-            when {
-                left > 0 -> "Sicnorp has entered the conversation."
-                silenced -> "This call is experiencing a third state."
-                else -> "Choose 1 of 5 call options"
-            },
-            label = "feedback",
-        ) { Text(it, Modifier.padding(top = 12.dp), color = soft, fontSize = 12.sp) }
-        if (silenced && left == 0) Chips(listOf("Undo: ring again"), "") { picked = null; CallManager.unsilence() }
+        if (silenced) TextPill("Undo: ring again", Glyphs.speaker) { CallManager.unsilence() }
+        else TextPill("Reply with text", Glyphs.chat) { replies = true }
     }
 
     Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().background(Color(0x66131315), RoundedCornerShape(24.dp)).padding(vertical = 16.dp),
+            Modifier.fillMaxWidth().background(Color(0x66131315), RoundedCornerShape(32.dp)).padding(vertical = 18.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.Top,
         ) {
-            Drop(0) {
+            Drop(1) { Orb("Ac", Glyphs.bolt, AcIndigo, 62.dp) { CallManager.choose(Choice.AC) } }
+            Drop(2) {
                 Box(Modifier.graphicsLayer { rotationZ = wiggle }) {
-                    RoundButton("Sicnorp", SicnorpAmber, Glyphs.pauseCircle, tint = OnSicnorp) { pick(Choice.SICNORP, "Sicnorp") }
+                    Orb("Sicnorp", Art.hourglass, SicnorpAmber, 76.dp, OnSicnorp, onLongClick = { durations = true }) {
+                        CallManager.choose(Choice.SICNORP)
+                    }
                 }
             }
-            Drop(1) { RoundButton("Ac", AcIndigo, Glyphs.bolt) { pick(Choice.AC, "Ac") } }
-            Drop(2) { RoundButton("Cline", ClineTeal, Glyphs.voicemail) { pick(Choice.CLINE, "Cline") } }
+            Drop(3) { Orb("Cline", Art.ghost, ClineTeal, 62.dp) { CallManager.choose(Choice.CLINE) } }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Drop(3) { RoundButton("Accept", AcceptGreen, Icons.Filled.Call, 72.dp) { pick(Choice.ACCEPT, "Accept") } }
-            Drop(4) { RoundButton("Decline", DeclineRed, Glyphs.callEnd, 72.dp) { pick(Choice.DECLINE, "Decline") } }
+        Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Drop(4) { Orb("Decline", Glyphs.callEnd, DeclineRed, 78.dp) { CallManager.choose(Choice.DECLINE) } }
+            Drop(5) { Orb("Accept", Icons.Filled.Call, AcceptGreen, 78.dp) { CallManager.choose(Choice.ACCEPT) } }
         }
     }
 
     if (replies) {
         val texts = listOf(
             Prefs.str("declineText", DECLINE_TEXT), "Calling you back soon.",
-            "I'm currently in a third state.", "Can't talk. Sicnorp has me.",
+            "I'm currently in a third state.",
         )
         AlertDialog(
             onDismissRequest = { replies = false },
@@ -282,7 +278,21 @@ private fun Incoming(call: Call, name: String, number: String, photo: String?, s
             text = {
                 Column {
                     texts.forEach { reply ->
-                        TextButton({ replies = false; picked = "Decline"; call.reject(true, reply) }) { Text(reply) }
+                        TextButton({ replies = false; CallManager.silence(); call.reject(true, reply) }) { Text(reply) }
+                    }
+                }
+            },
+        )
+    }
+    if (durations) {
+        AlertDialog(
+            onDismissRequest = { durations = false },
+            confirmButton = {},
+            title = { Text("How far into the future?") },
+            text = {
+                Column {
+                    listOf(1, 5, 15, 30, 60).forEach { minutes ->
+                        TextButton({ durations = false; CallManager.sendToFuture(minutes) }) { Text(minutesLabel(minutes)) }
                     }
                 }
             },
@@ -291,27 +301,8 @@ private fun Incoming(call: Call, name: String, number: String, photo: String?, s
 }
 
 @Composable
-private fun SicnorpRing(left: Int) {
-    val style = Prefs.str("sicnorpVisual", "Orbit")
-    val total = Prefs.int("sicnorpDelay", 10).coerceAtLeast(1)
-    val loop = rememberInfiniteTransition(label = "sicnorp")
-    val angle by loop.animateFloat(0f, 360f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "angle")
-    val sweep by animateFloatAsState(360f * left / total, tween(1000, easing = LinearEasing), label = "sweep")
-    if (style == "Pulse") {
-        PulseRing(SicnorpAmber, 92.dp)
-        PulseRing(SicnorpAmber, 92.dp, 600)
-    } else if (style != "Minimal") {
-        Canvas(Modifier.size(116.dp)) {
-            val line = Stroke(6.dp.toPx(), cap = StrokeCap.Round)
-            drawArc(SicnorpAmber, -90f, sweep, false, style = line)
-            drawArc(SicnorpAmber.copy(alpha = 0.35f), angle, 60f, false, style = line)
-        }
-    }
-}
-
-@Composable
 private fun Tile(label: String, icon: ImageVector, on: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    val fill by animateColorAsState(if (on) Color(0xFFF3F0F2) else Color(0x40000000), label = "fill")
+    val fill by animateColorAsState(if (on) Color(0xFFF3F0F2) else shade, label = "fill")
     val corner by animateDpAsState(if (on) 35.dp else 26.dp, spring(dampingRatio = 0.4f), label = "corner")
     Column(
         Modifier.width(96.dp).graphicsLayer { alpha = if (enabled) 1f else 0.35f },
@@ -321,9 +312,7 @@ private fun Tile(label: String, icon: ImageVector, on: Boolean = false, enabled:
             Modifier.pressable({ if (enabled) onClick() }).size(70.dp)
                 .background(fill, RoundedCornerShape(corner.coerceIn(0.dp, 35.dp))),
             contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, label, Modifier.size(28.dp), tint = if (on) Color(0xFF0E0E10) else Color.White)
-        }
+        ) { Icon(icon, label, Modifier.size(28.dp), tint = if (on) Color(0xFF0E0E10) else Color.White) }
         Text(label, Modifier.padding(top = 8.dp), fontSize = 13.sp)
     }
 }
@@ -335,28 +324,38 @@ private fun Ongoing(call: Call, state: Int, name: String, number: String, sim: S
     var pad by remember { mutableStateOf(false) }
     var routes by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
+    var consent by remember { mutableStateOf(false) }
     val audio = CallManager.audio
     val muted = audio?.isMuted == true
     val route = audio?.route
     val holding = state == Call.STATE_HOLDING
     val live = state == Call.STATE_ACTIVE || holding
+    val recording = Recorder.startedAt > 0
+
+    fun record() {
+        // The speaker is the only way the microphone can hear the other side.
+        CallManager.route(CallAudioState.ROUTE_SPEAKER)
+        Recorder.start(context, name)
+    }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
+        Pill(
             when (state) {
                 Call.STATE_ACTIVE -> DateUtils.formatElapsedTime((now - call.details.connectTimeMillis).coerceAtLeast(0) / 1000)
-                Call.STATE_HOLDING -> "On hold, in a state of uncertainty"
+                Call.STATE_HOLDING -> "On hold"
                 Call.STATE_DIALING, Call.STATE_CONNECTING -> "Calling…"
                 else -> "Ending…"
-            },
-            fontSize = 16.sp,
+            }
         )
         Text(
-            name, Modifier.padding(top = 24.dp), fontFamily = Headline, fontWeight = FontWeight.SemiBold,
+            name, Modifier.padding(top = 22.dp), fontFamily = Headline, fontWeight = FontWeight.Bold,
             fontSize = 36.sp, lineHeight = 44.sp, textAlign = TextAlign.Center,
         )
         if (name != number) Text(number, color = soft, fontSize = 16.sp)
         Text(sim, color = soft, fontSize = 12.sp)
+        if (Recorder.problem.isNotEmpty()) {
+            Text(Recorder.problem, Modifier.padding(top = 10.dp), color = SicnorpAmber, fontSize = 13.sp, textAlign = TextAlign.Center)
+        }
         CallManager.held()?.let { other ->
             Chips(listOf("Swap to ${CallManager.number(other)} (on hold)"), "") { other.unhold() }
         }
@@ -377,10 +376,25 @@ private fun Ongoing(call: Call, state: Int, name: String, number: String, sim: S
                 }
                 Chips(listOf("Hide keypad"), "") { pad = false }
             } else {
-                TextPill("Send a text") {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)))
-                    }.onFailure { context.toast("No SMS app found") }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextPill("Send a text", Glyphs.chat) {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)))
+                        }.onFailure { context.toast("No SMS app found") }
+                    }
+                    TextPill(
+                        if (recording) "● " + DateUtils.formatElapsedTime((now - Recorder.startedAt).coerceAtLeast(0) / 1000)
+                        else "Record",
+                        Glyphs.voicemail,
+                        if (recording) EndRed else shade,
+                    ) {
+                        when {
+                            recording -> Recorder.stop(context)
+                            !live -> context.toast("Wait until the call connects")
+                            Prefs.bool("recordConsent", false) -> record()
+                            else -> consent = true
+                        }
+                    }
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Tile("Add call", Icons.Filled.Add, enabled = live) {
@@ -403,10 +417,7 @@ private fun Ongoing(call: Call, state: Int, name: String, number: String, sim: S
                                 )
                             }
                             if (CallManager.canMerge(call)) {
-                                DropdownMenuItem(
-                                    text = { Text("Merge calls") },
-                                    onClick = { more = false; CallManager.merge(call) },
-                                )
+                                DropdownMenuItem(text = { Text("Merge calls") }, onClick = { more = false; CallManager.merge(call) })
                             }
                             DropdownMenuItem(text = { Text("Audio output") }, onClick = { more = false; routes = true })
                         }
@@ -417,9 +428,20 @@ private fun Ongoing(call: Call, state: Int, name: String, number: String, sim: S
     }
 
     Box(Modifier.padding(bottom = 8.dp)) {
-        RoundButton("End", EndRed, Glyphs.callEnd, 72.dp, caption = false) { CallManager.end(call) }
+        RoundButton("End", EndRed, Glyphs.callEnd, 74.dp, caption = false) { CallManager.end(call) }
     }
 
+    if (consent) {
+        AlertDialog(
+            onDismissRequest = { consent = false },
+            title = { Text("Tell everyone first") },
+            text = { Text("Let everyone on the call know you're recording. In some places it's illegal not to.") },
+            confirmButton = {
+                TextButton({ consent = false; Prefs.set("recordConsent", true); record() }) { Text("I'll tell them") }
+            },
+            dismissButton = { TextButton({ consent = false }) { Text("Cancel") } },
+        )
+    }
     if (routes && audio != null) {
         AlertDialog(
             onDismissRequest = { routes = false },
@@ -450,6 +472,7 @@ private fun Ended(number: String, onDone: () -> Unit) {
     val context = LocalContext.current
     val colors = LocalDialColors.current
     val person = load<Contact?>(null, number) { ContactsRepo.lookup(it, number) }
+    val trip = TimeMachine.pendingFor(number).takeIf { number.isNotEmpty() }
     LaunchedEffect(number) {
         delay(if (number.isEmpty()) 800 else 6000)
         onDone()
@@ -463,21 +486,32 @@ private fun Ended(number: String, onDone: () -> Unit) {
         Modifier.fillMaxSize().background(Color(0xFF0E0E10)).safeDrawingPadding().padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Glyphs.callEnd, null, Modifier.size(20.dp), tint = EndRed)
-            Text("Call ended", Modifier.padding(start = 10.dp), color = EndRed, fontSize = 17.sp)
-        }
         Text(
-            person?.name ?: number, Modifier.padding(top = 36.dp), fontFamily = Headline,
+            if (trip != null) "Launched into the future" else "Call ended",
+            color = if (trip != null) SicnorpAmber else EndRed, fontSize = 17.sp,
+        )
+        Text(
+            person?.name ?: number, Modifier.padding(top = 32.dp), fontFamily = Headline,
             fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp, textAlign = TextAlign.Center,
         )
+        if (trip != null) {
+            Box(Modifier.padding(top = 40.dp).size(150.dp), contentAlignment = Alignment.Center) {
+                PulseRing(SicnorpAmber, 100.dp)
+                PulseRing(SicnorpAmber, 100.dp, 850)
+                Drop(0) { Icon(Art.hourglass, null, Modifier.size(64.dp), tint = SicnorpAmber) }
+            }
+            Text(
+                "It comes back in ${DateUtils.formatElapsedTime(((trip.due - System.currentTimeMillis()) / 1000).coerceAtLeast(0))}",
+                color = soft,
+            )
+        }
         Spacer(Modifier.weight(1f))
-        if (number.isNotEmpty()) {
+        if (number.isNotEmpty() && trip == null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Drop(0) {
                     RoundButton("Block", colors.card, Glyphs.block, 56.dp) {
                         Blocked.add(context, number, person?.name.orEmpty())
-                        context.toast("Blocked. Properly, not Cline.")
+                        context.toast("Blocked properly, not Cline.")
                         onDone()
                     }
                 }
@@ -501,7 +535,6 @@ private fun Ended(number: String, onDone: () -> Unit) {
                 }
             }
         }
-        Spacer(Modifier.height(48.dp))
-        Text("Close", Modifier.pressable(onDone).padding(16.dp), color = colors.textSecondary)
+        Text("Close", Modifier.padding(top = 32.dp).pressable(onDone).padding(16.dp), color = colors.textSecondary)
     }
 }
