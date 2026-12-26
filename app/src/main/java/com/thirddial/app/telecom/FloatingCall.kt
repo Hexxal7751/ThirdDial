@@ -106,8 +106,8 @@ object FloatingCall {
         }
         if (call.state == Call.STATE_RINGING) {
             listOf(
-                Choice.ACCEPT to 0xFF17A64A, Choice.DECLINE to 0xFFE04848, Choice.SICNORP to 0xFF7B5CFF,
-                Choice.AC to 0xFFC98400, Choice.CLINE to 0xFF00849A,
+                Choice.ACCEPT to 0xFF198754, Choice.DECLINE to 0xFFDC3545, Choice.SICNORP to 0xFFF59E0B,
+                Choice.AC to 0xFF4F46E5, Choice.CLINE to 0xFF0F766E,
             ).forEach { (choice, color) -> button(choice.label, color) { CallManager.choose(choice) } }
         } else {
             val muted = CallManager.audio?.isMuted == true
